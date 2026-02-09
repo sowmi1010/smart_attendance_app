@@ -6,6 +6,17 @@ class ReportsEntry extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return const ReportsScreen();
+    return Scaffold(
+      backgroundColor: Colors.transparent,
+      body: const SafeArea(child: ReportsScreen()),
+    );
+  }
+
+  /* =========================================================
+      CLEAN ROUTE HELPER (optional future use)
+     ========================================================= */
+
+  static Route route() {
+    return MaterialPageRoute(builder: (_) => const ReportsEntry());
   }
 }

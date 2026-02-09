@@ -1,11 +1,15 @@
 import 'dart:convert';
+
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:permission_handler/permission_handler.dart';
-import '../attendance/mark_attendance_screen.dart';
-import '../face/face_detector_service.dart';
-import '../face/face_cropper.dart';
-import 'student_repo.dart';
+
+import 'package:smart_attendance/features/attendance/mark_attendance_screen.dart';
+import 'package:smart_attendance/features/face/face_matcher.dart';
+import 'package:smart_attendance/features/face/face_recognizer_service.dart';
+
 import 'student_model.dart';
+import 'student_repo.dart';
 
 class AddStudentScreen extends StatefulWidget {
   const AddStudentScreen({super.key});
@@ -15,9 +19,13 @@ class AddStudentScreen extends StatefulWidget {
 }
 
 class _AddStudentScreenState extends State<AddStudentScreen> {
-  final rollCtrl = TextEditingController();
-  final nameCtrl = TextEditingController();
-  final repo = StudentRepo();
+  final TextEditingController rollCtrl = TextEditingController();
+  final TextEditingController nameCtrl = TextEditingController();
+
+  final StudentRepo repo = StudentRepo();
+  final FaceRecognizerService recognizer = FaceRecognizerService();
+
+  final GlobalKey<FormState> formKey = GlobalKey<FormState>();
 
   bool saving = false;
   String? info;
@@ -30,138 +38,237 @@ class _AddStudentScreenState extends State<AddStudentScreen> {
   }
 
   Future<void> _registerFaceAndSave() async {
+    final valid = formKey.currentState?.validate() ?? false;
+    if (!valid) return;
+
+    final rollNo = rollCtrl.text.trim();
+    final name = nameCtrl.text.trim();
+
     setState(() {
       saving = true;
       info = null;
     });
 
-    final camStatus = await Permission.camera.request();
-    if (!camStatus.isGranted) {
-      setState(() {
-        saving = false;
-        info = "Camera permission required.";
-      });
-      return;
-    }
-
-    // Open camera screen in "register mode" and get cropped face bytes
-    final result = await Navigator.push(
-      context,
-      MaterialPageRoute(
-        builder: (_) => const MarkAttendanceScreen(registerMode: true),
-      ),
-    );
-
-    if (result == null || result is! Map) {
-      setState(() {
-        saving = false;
-        info = "Cancelled.";
-      });
-      return;
-    }
-
-    final faceJpegBytes = result['faceJpegBytes'] as List<int>?;
-    if (faceJpegBytes == null) {
-      setState(() {
-        saving = false;
-        info = "No face detected. Try again.";
-      });
-      return;
-    }
-
-    // TODO: Later replace this with real embedding from TFLite model
-    // For now we store a dummy embedding computed from image bytes (still local)
-    final dummyEmbedding = _dummyEmbedding(faceJpegBytes);
-
-    final s = Student(
-      rollNo: rollCtrl.text.trim(),
-      name: nameCtrl.text.trim(),
-      createdAt: DateTime.now().toIso8601String(),
-      embeddingJson: jsonEncode(dummyEmbedding),
-    );
-
     try {
-      await repo.addStudent(s);
-      if (mounted) Navigator.pop(context);
-    } catch (e) {
-      setState(() {
-        saving = false;
-        info = "Error: ${e.toString()}";
-      });
-    }
-  }
+      if (!kIsWeb) {
+        final camStatus = await Permission.camera.request();
+        if (!camStatus.isGranted) {
+          if (!mounted) return;
+          setState(() {
+            saving = false;
+            info = 'Camera permission required.';
+          });
+          return;
+        }
+      }
 
-  List<double> _dummyEmbedding(List<int> bytes) {
-    // Simple deterministic vector from bytes (placeholder only)
-    final vec = List<double>.filled(128, 0);
-    for (int i = 0; i < bytes.length; i++) {
-      vec[i % 128] += (bytes[i] % 17) / 17.0;
+      if (!mounted) return;
+
+      final result = await Navigator.push(
+        context,
+        MaterialPageRoute(
+          builder: (_) => const MarkAttendanceScreen(registerMode: true),
+        ),
+      );
+
+      if (!mounted) return;
+
+      if (result == null || result is! Map) {
+        setState(() {
+          saving = false;
+          info = 'Face capture cancelled.';
+        });
+        return;
+      }
+
+      final bytes = result['faceJpegBytes'];
+      if (bytes is! List<int>) {
+        setState(() {
+          saving = false;
+          info = 'No face detected. Try again.';
+        });
+        return;
+      }
+
+      final embedding = await recognizer.getEmbedding(Uint8List.fromList(bytes));
+      if (embedding == null) {
+        setState(() {
+          saving = false;
+          info = 'Failed to generate face embedding.';
+        });
+        return;
+      }
+
+      final normalized = FaceMatcher.normalize(embedding);
+
+      final student = Student(
+        rollNo: rollNo,
+        name: name,
+        createdAt: DateTime.now().toIso8601String(),
+        embeddingJson: jsonEncode(normalized),
+      );
+
+      await repo.addStudent(student);
+
+      if (!mounted) return;
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('${student.name} saved successfully.')),
+      );
+
+      Navigator.pop(context);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => info = '$e');
+    } finally {
+      if (mounted) {
+        setState(() => saving = false);
+      }
     }
-    final norm = (vec.fold<double>(0, (a, b) => a + (b * b))).sqrtSafe();
-    return vec.map((v) => v / (norm == 0 ? 1 : norm)).toList();
   }
 
   @override
   Widget build(BuildContext context) {
-    final canSave =
-        rollCtrl.text.trim().isNotEmpty && nameCtrl.text.trim().isNotEmpty;
+    final scheme = Theme.of(context).colorScheme;
+    final canSave = rollCtrl.text.trim().isNotEmpty && nameCtrl.text.trim().isNotEmpty;
 
     return Scaffold(
-      appBar: AppBar(title: const Text("Add Student")),
-      body: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
+      backgroundColor: Colors.transparent,
+      appBar: AppBar(title: const Text('Add Student')),
+      body: Form(
+        key: formKey,
+        child: ListView(
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
           children: [
-            TextField(
-              controller: rollCtrl,
-              decoration: const InputDecoration(labelText: "Roll No"),
-              onChanged: (_) => setState(() {}),
-            ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: nameCtrl,
-              decoration: const InputDecoration(labelText: "Name"),
-              onChanged: (_) => setState(() {}),
-            ),
-            const SizedBox(height: 20),
-            SizedBox(
-              width: double.infinity,
-              child: ElevatedButton.icon(
-                onPressed: (!canSave || saving) ? null : _registerFaceAndSave,
-                icon: const Icon(Icons.face),
-                label: Text(saving ? "Saving..." : "Register Face & Save"),
+            Container(
+              padding: const EdgeInsets.all(18),
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(24),
+                gradient: LinearGradient(
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                  colors: [
+                    scheme.primaryContainer.withValues(alpha: 0.9),
+                    scheme.tertiaryContainer.withValues(alpha: 0.86),
+                  ],
+                ),
               ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Container(
+                        width: 42,
+                        height: 42,
+                        decoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(14),
+                          color: Colors.white.withValues(alpha: 0.5),
+                        ),
+                        child: Icon(Icons.badge_outlined, color: scheme.primary),
+                      ),
+                      const SizedBox(width: 12),
+                      Text(
+                        'Register New Profile',
+                        style: TextStyle(
+                          color: scheme.onPrimaryContainer,
+                          fontSize: 18,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  Text(
+                    'Enter student details, then capture a clear face image for recognition. You can switch between front and back camera.',
+                    style: TextStyle(
+                      color: scheme.onPrimaryContainer.withValues(alpha: 0.86),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 14),
+            Card(
+              child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  children: [
+                    TextFormField(
+                      controller: rollCtrl,
+                      decoration: const InputDecoration(
+                        labelText: 'Student ID',
+                        prefixIcon: Icon(Icons.tag),
+                      ),
+                      textInputAction: TextInputAction.next,
+                      validator: (value) {
+                        final text = value?.trim() ?? '';
+                        if (text.isEmpty) return 'Student ID is required';
+                        if (text.length < 2) return 'Student ID is too short';
+                        return null;
+                      },
+                      onChanged: (_) => setState(() {}),
+                    ),
+                    const SizedBox(height: 12),
+                    TextFormField(
+                      controller: nameCtrl,
+                      decoration: const InputDecoration(
+                        labelText: 'Student Name',
+                        prefixIcon: Icon(Icons.person_outline),
+                      ),
+                      textInputAction: TextInputAction.done,
+                      validator: (value) {
+                        final text = value?.trim() ?? '';
+                        if (text.isEmpty) return 'Student name is required';
+                        if (text.length < 2) return 'Enter a valid name';
+                        return null;
+                      },
+                      onChanged: (_) => setState(() {}),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(height: 14),
+            FilledButton.icon(
+              onPressed: (!canSave || saving) ? null : _registerFaceAndSave,
+              icon: saving
+                  ? const SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Icon(Icons.camera_alt_outlined),
+              label: Text(saving ? 'Saving...' : 'Capture Face and Save'),
             ),
             if (info != null) ...[
               const SizedBox(height: 12),
-              Text(info!, style: const TextStyle(color: Colors.red)),
+              Container(
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: scheme.errorContainer,
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                child: Row(
+                  children: [
+                    Icon(Icons.info_outline, color: scheme.onErrorContainer),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        info!,
+                        style: TextStyle(
+                          color: scheme.onErrorContainer,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
             ],
-            const SizedBox(height: 24),
-            const Text(
-              "Note: Recognition model will be added later.\nNow it stores a placeholder embedding offline.",
-              textAlign: TextAlign.center,
-            ),
           ],
         ),
       ),
     );
-  }
-}
-
-extension _SqrtExt on double {
-  double sqrtSafe() => this <= 0 ? 0 : (this).toDouble().sqrt();
-}
-
-// Quick sqrt without importing dart:math everywhere
-extension _DoubleMath on double {
-  double sqrt() {
-    double x = this;
-    double z = x / 2.0;
-    double y = 0.0;
-    while ((z - y).abs() > 0.000001) {
-      y = z;
-      z = (x / z + z) / 2.0;
-    }
-    return z;
   }
 }
