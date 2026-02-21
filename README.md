@@ -88,4 +88,21 @@ flutter run -d chrome
 4. Capture group image to mark attendance.
 5. Open **Reports** tab to view logs and analytics.
 
+## ScreenShot
+
+<img width="1220" height="2712" alt="Screenshot_20260221-101606_smart_attendance" src="https://github.com/user-attachments/assets/9f4ddb2e-4a2d-4ff5-b89e-79dac5ebdae0" />
+
+<img width="1220" height="2712" alt="Screenshot_20260221-101611_smart_attendance" src="https://github.com/user-attachments/assets/9778718f-1945-4c53-b1c4-89723ab1157a" />
+
+<img width="1220" height="2712" alt="Screenshot_20260221-101614_smart_attendance" src="https://github.com/user-attachments/assets/f240de88-c350-4d60-8c89-5e434745e923" />
+
+<img width="1220" height="2712" alt="Screenshot_20260221-101621_smart_attendance" src="https://github.com/user-attachments/assets/31da0797-f234-4cc1-85cc-4c3e0bc4d95c" />
+
+<img width="1220" height="2712" alt="Screenshot_20260221-101626_smart_attendance" src="https://github.com/user-attachments/assets/9157e4cb-32d5-4aa8-bce6-016bded51c77" />
+
+<img width="1220" height="2712" alt="Screenshot_20260221-101637_smart_attendance" src="https://github.com/user-attachments/assets/bc6555b5-ab88-4112-ab8f-4e491fa6c9f6" />
+
+<img width="1220" height="2712" alt="Screenshot_20260221-101629_smart_attendance" src="https://github.com/user-attachments/assets/43f083dd-db5d-47f6-a2b7-1470ddff855a" />
+
+<img width="1220" height="2712" alt="Screenshot_20260221-101631_smart_attendance" src="https://github.com/user-attachments/assets/765fce9c-ccb3-4b11-bd1e-3ddba429670a" />
 
